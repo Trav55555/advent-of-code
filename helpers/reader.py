@@ -4,13 +4,9 @@ import re
 from pathlib import Path
 
 
-def _resolve(path: str) -> Path:
-    return Path(path)
-
-
 def read_raw(path: str) -> str:
     """Entire file as a single string (trailing newline stripped)."""
-    return _resolve(path).read_text().strip()
+    return Path(path).read_text().strip()
 
 
 def read_lines(path: str) -> list[str]:

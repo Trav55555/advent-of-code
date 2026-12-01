@@ -1,2 +1,5 @@
 .venv/
 __pycache__/
+
+# AoC asks that puzzle inputs not be redistributed
+input.txt

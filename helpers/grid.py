@@ -1,6 +1,8 @@
 """Common grid and traversal utilities for Advent of Code."""
 
+import heapq
 from collections import deque
+from itertools import count
 
 # Direction constants
 DIRS_4 = [(0, 1), (0, -1), (1, 0), (-1, 0)]  # right, left, down, up
@@ -64,6 +66,34 @@ def bfs(start: tuple[int, int], neighbors_fn) -> dict[tuple[int, int], int]:
                 dist[nxt] = dist[pos] + 1
                 queue.append(nxt)
     return dist
+
+
+def dijkstra(start, neighbors_fn, target=None) -> dict:
+    """Shortest weighted distances from start.
+
+    neighbors_fn(node) should yield (neighbor, cost) pairs with cost >= 0.
+    Nodes can be any hashable (e.g. (r, c) or (r, c, direction) for stateful moves).
+    If target is given (a node, or a predicate node -> bool), stops once it is reached.
+    Returns a dict mapping each settled node to its distance from start.
+    """
+    is_target = target if callable(target) else (lambda n: n == target)
+    dist = {start: 0}
+    done = {}
+    tie = count()  # tie-breaker so heapq never compares nodes
+    heap = [(0, next(tie), start)]
+    while heap:
+        d, _, node = heapq.heappop(heap)
+        if node in done:
+            continue
+        done[node] = d
+        if target is not None and is_target(node):
+            break
+        for nxt, cost in neighbors_fn(node):
+            nd = d + cost
+            if nxt not in done and nd < dist.get(nxt, float("inf")):
+                dist[nxt] = nd
+                heapq.heappush(heap, (nd, next(tie), nxt))
+    return done
 
 
 def print_grid(grid: list[list[str]]) -> None:

@@ -1,20 +1,23 @@
-"""Solution file template used by the CLI scaffolder."""
+"""Solution file template used by the CLI scaffolder.
+
+The CLI imports the file and calls parse(text), then part1(data) / part2(data).
+Return None from a part you haven't written yet and the CLI will skip it.
+"""
 
 SOLUTION_TEMPLATE = """\
-import sys
-from pathlib import Path
+\"\"\"{year} Day {day}: ./aoc test {year} {day}  |  ./aoc run {year} {day}  |  ./aoc submit {year} {day}\"\"\"
 
-# Add project root to path so helpers can be imported
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from helpers.reader import read_lines
+from helpers.reader import ints
 
 
-def solve(lines):
-    total = 0
-    return total
+def parse(text: str):
+    return text.splitlines()
 
 
-if __name__ == "__main__":
-    input_file = sys.argv[1] if len(sys.argv) > 1 else "input.txt"
-    print(solve(read_lines(input_file)))
+def part1(data):
+    return None
+
+
+def part2(data):
+    return None
 """
