@@ -28,6 +28,11 @@ def day_dir(year: int, day: int) -> Path:
     return get_project_root() / str(year) / f"{day:02d}"
 
 
+def days_in_year(year: int) -> int:
+    """AoC ran 25 days through 2024; from 2025 on it runs 12."""
+    return 25 if year < 2025 else 12
+
+
 def cmd_new(args: argparse.Namespace) -> None:
     """Scaffold a new day: create directory, template files, download input."""
     year = args.year
@@ -80,16 +85,15 @@ def cmd_download(args: argparse.Namespace) -> None:
     """Bulk-download all available inputs for a year."""
     year = args.year
     now = datetime.now()
+    total_days = days_in_year(year)
 
     # Figure out how many days are available
-    if now.year > year or (now.year == year and now.month == 12 and now.day >= 25):
-        max_day = 25
+    if now.year > year:
+        max_day = total_days
     elif now.year == year and now.month == 12:
-        max_day = now.day
-    elif now.year == year and now.month < 12:
-        max_day = 0
+        max_day = min(now.day, total_days)
     else:
-        max_day = 25
+        max_day = 0
 
     if max_day == 0:
         print(f"No puzzles available yet for {year}.")
