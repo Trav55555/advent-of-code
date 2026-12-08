@@ -1,0 +1,103 @@
+import std.core.{Option, popcount_u64}
+import std.env.{Env}
+import std.io.{read_file, println_u64, IoError}
+import std.bytes.{next_line, trim}
+
+fn read_input(env: &Env, out: &Owned<u8>) -> ! IoError {
+    if env.count() >= 1 {
+        var path: Owned<u8> = Owned.new()
+        _ = env.arg(0, &path)
+        read_file(path.view(), &out)?
+        return
+    }
+    read_file("input.txt", &out)?
+}
+
+fn solve_part1(input: View<u8>) -> u64 {
+    var rows: Owned<u8> = Owned.new()
+    var height: u64 = 0
+    var width: u64 = 0
+    var pos: u64 = 0
+
+    loop {
+        let line = match next_line(input, &pos) {
+            Option.some(v) => trim(v)
+            Option.none => { break }
+        }
+        if line.len == 0 {
+            continue
+        }
+        if width == 0 {
+            width = line.len
+        }
+        if line.len != width {
+            continue
+        }
+        rows.append(line)
+        height = height + 1
+    }
+
+    if height < 2 or width < 2 {
+        return 0
+    }
+
+    let words_per_row = (width + 63) / 64
+    var bits: Owned<u64> = Owned.filled(height * words_per_row, 0)
+    for r in 0..height {
+        let row_off = r * width
+        let bit_row = r * words_per_row
+        for c in 0..width {
+            if rows[row_off + c] == '#' {
+                let w = c / 64
+                let b = c % 64
+                bits[bit_row + w] = bits[bit_row + w] | (1 << b)
+            }
+        }
+    }
+
+    var common: Owned<u64> = Owned.filled(words_per_row, 0)
+    var total: u64 = 0
+
+    for r1 in 0..height {
+        let base1 = r1 * words_per_row
+        var r2 = r1 + 1
+        while r2 < height {
+            let d = r2 - r1
+            if d >= width {
+                break
+            }
+            let base2 = r2 * words_per_row
+            for w in 0..words_per_row {
+                common[w] = bits[base1 + w] & bits[base2 + w]
+            }
+            let word_shift = d / 64
+            let bit_shift = d % 64
+            var w: u64 = 0
+            while w + word_shift < words_per_row {
+                let lo = common[w + word_shift]
+                var shifted: u64 = 0
+                if bit_shift == 0 {
+                    shifted = lo
+                } else {
+                    shifted = lo >> bit_shift
+                    if w + word_shift + 1 < words_per_row {
+                        shifted = shifted | (common[w + word_shift + 1] << (64 - bit_shift))
+                    }
+                }
+                total = total + popcount_u64(common[w] & shifted)
+                w = w + 1
+            }
+            r2 = r2 + 1
+        }
+    }
+
+    return total
+}
+
+pub fn main(env: &Env) -> i32 ! IoError {
+    var input: Owned<u8> = Owned.new()
+    read_input(&env, &input)?
+    let ans = solve_part1(input.view())
+    println_u64(ans)?
+    return 0
+}

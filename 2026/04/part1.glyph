@@ -1,0 +1,72 @@
+import std.core.{Option}
+import std.env.{Env}
+import std.io.{read_file, print_u64, write, IoError}
+import std.bytes.{next_line, trim}
+
+fn read_input(env: &Env, out: &Owned<u8>) -> ! IoError {
+    if env.count() >= 1 {
+        var path: Owned<u8> = Owned.new()
+        _ = env.arg(0, &path)
+        read_file(path.view(), &out)?
+        return
+    }
+    read_file("input.txt", &out)?
+}
+
+fn has_period(s: View<u8>, p: u64) -> bool {
+    for r in 0..p {
+        var color: u8 = '?'
+        var i = r
+        while i < s.len {
+            let c = s[i]
+            if c != '?' {
+                if color == '?' {
+                    color = c
+                } else if color != c {
+                    return false
+                }
+            }
+            i = i + p
+        }
+    }
+    return true
+}
+
+fn min_instructions(s: View<u8>) -> u64 {
+    if s.len == 0 {
+        return 0
+    }
+    var p: u64 = 1
+    while p < s.len {
+        if has_period(s, p) {
+            return p
+        }
+        p = p + 1
+    }
+    return s.len
+}
+
+fn solve_part1(input: View<u8>) -> u64 {
+    var total: u64 = 0
+    var pos: u64 = 0
+    loop {
+        let line = match next_line(input, &pos) {
+            Option.some(v) => trim(v)
+            Option.none => { break }
+        }
+        if line.len == 0 {
+            continue
+        }
+        total = total + min_instructions(line)
+    }
+    return total
+}
+
+pub fn main(env: &Env) -> i32 ! IoError {
+    var input: Owned<u8> = Owned.new()
+    read_input(&env, &input)?
+    let ans = solve_part1(input.view())
+    print_u64(ans)?
+    write("\n")?
+    return 0
+}

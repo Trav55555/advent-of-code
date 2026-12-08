@@ -1,0 +1,83 @@
+import std.core.{Option}
+import std.env.{Env}
+import std.io.{read_file, writeln, IoError}
+import std.bytes.{next_line, trim}
+import std.fmt.{parse_i64, signed}
+import std.sort.{sort}
+
+fn read_input(env: &Env, out: &Owned<u8>) -> ! IoError {
+    if env.count() >= 1 {
+        var path: Owned<u8> = Owned.new()
+        _ = env.arg(0, &path)
+        read_file(path.view(), &out)?
+        return
+    }
+    read_file("input.txt", &out)?
+}
+
+fn solve_part2(input: View<u8>) -> i64 {
+    var ids: Owned<i64> = Owned.new()
+    var pos: u64 = 0
+    loop {
+        let line = match next_line(input, &pos) {
+            Option.some(v) => trim(v)
+            Option.none => { break }
+        }
+        if line.len == 0 {
+            continue
+        }
+        match parse_i64(line) {
+            ok val => { ids.push(val) }
+            err _ => {}
+        }
+    }
+
+    sort(&ids)
+
+    let INF: u64 = 0xffffffffffffffff
+    var min_cnt0: u64 = INF
+    var min_cnt1: u64 = INF
+    var min_cnt2: u64 = INF
+    var min_id0: i64 = 0
+    var min_id1: i64 = 0
+    var min_id2: i64 = 0
+
+    var i: u64 = 0
+    while i < ids.len {
+        let cur = ids[i]
+        var j: u64 = i + 1
+        while j < ids.len and ids[j] == cur {
+            j = j + 1
+        }
+        let cnt = j - i
+        if cnt < min_cnt0 {
+            min_cnt2 = min_cnt1
+            min_id2 = min_id1
+            min_cnt1 = min_cnt0
+            min_id1 = min_id0
+            min_cnt0 = cnt
+            min_id0 = cur
+        } else if cnt < min_cnt1 {
+            min_cnt2 = min_cnt1
+            min_id2 = min_id1
+            min_cnt1 = cnt
+            min_id1 = cur
+        } else if cnt < min_cnt2 {
+            min_cnt2 = cnt
+            min_id2 = cur
+        }
+        i = j
+    }
+
+    return min_id0 * min_id1 * min_id2
+}
+
+pub fn main(env: &Env) -> i32 ! IoError {
+    var input: Owned<u8> = Owned.new()
+    read_input(&env, &input)?
+    let ans = solve_part2(input.view())
+    var out: Owned<u8> = Owned.new()
+    signed(&out, ans)
+    writeln(out.view())?
+    return 0
+}

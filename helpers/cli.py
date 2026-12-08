@@ -109,16 +109,94 @@ def _parts(part: int | None) -> list[int]:
     return [part] if part else [1, 2]
 
 
+def _has_glyph(dd: Path, parts: list[int]) -> bool:
+    return any((dd / f"part{p}.glyph").exists() for p in parts)
+
+
+def _build_glyph(script: Path) -> Path:
+    """Compile a Glyph 0 solution with mtime caching, linking libglyph_rt.a when available."""
+    glyph_dir = Path(os.environ.get("GLYPH_DIR", "/home/travers/projects/glyph"))
+    glyphc = glyph_dir / "compiler" / "build" / "glyphc"
+    std_dir = glyph_dir / "compiler" / "std"
+    rt_dir = glyph_dir / "compiler" / "runtime"
+    rt_lib = glyph_dir / "compiler" / "build" / "libglyph_rt.a"
+
+    if not glyphc.exists():
+        sys.exit(f"glyphc not found at {glyphc} (set GLYPH_DIR to your glyph repo)")
+
+    build_dir = get_project_root() / ".build"
+    build_dir.mkdir(exist_ok=True)
+    rel_key = "_".join(script.relative_to(get_project_root()).with_suffix("").parts)
+    c_path = build_dir / f"{rel_key}.c"
+    bin_path = build_dir / rel_key
+
+    need_build = (
+        not bin_path.exists()
+        or bin_path.stat().st_mtime < script.stat().st_mtime
+        or bin_path.stat().st_mtime < glyphc.stat().st_mtime
+    )
+    if need_build:
+        r = subprocess.run(
+            [str(glyphc), "--main", "main", "--std", str(std_dir), "-o", str(c_path), str(script)],
+            cwd=script.parent,
+        )
+        if r.returncode:
+            sys.exit(r.returncode)
+        rt_in = str(rt_lib) if rt_lib.exists() else str(rt_dir / "glyph_rt.c")
+        r = subprocess.run(
+            [
+                "gcc", "-std=c99", "-O2", "-ffp-contract=off",
+                f"-I{rt_dir}", str(c_path), rt_in,
+                "-o", str(bin_path),
+            ],
+            cwd=script.parent,
+        )
+        if r.returncode:
+            sys.exit(r.returncode)
+    return bin_path
+
+
+def _solve_glyph(dd: Path, part: int, input_file: str) -> tuple[str | None, float]:
+    script = dd / f"part{part}.glyph"
+    if not script.exists():
+        return None, 0.0
+    bin_path = _build_glyph(script)
+    start = time.perf_counter()
+    result = subprocess.run(
+        [str(bin_path), input_file],
+        cwd=dd,
+        capture_output=True,
+        text=True,
+    )
+    elapsed = time.perf_counter() - start
+    if result.returncode:
+        if result.stderr:
+            sys.stderr.write(result.stderr)
+        sys.exit(result.returncode)
+    return result.stdout.strip(), elapsed
+
+
 def cmd_run(args: argparse.Namespace) -> None:
     dd = day_dir(args.year, args.day)
+    parts = _parts(args.part)
+    _read_input(dd, "input.txt")
+    if _has_glyph(dd, parts):
+        for part in parts:
+            answer, secs = _solve_glyph(dd, part, "input.txt")
+            if answer is None:
+                print(f"part{part}: (not implemented)")
+            else:
+                print(f"part{part}: {answer}   ({runner.format_time(secs)})")
+        return
+
     text = _read_input(dd, "input.txt")
     script = dd / "solution.py"
     if not runner.is_modern(script):
-        _run_legacy(dd, _parts(args.part), "input.txt")
+        _run_legacy(dd, parts, "input.txt")
         return
 
     module = runner.load(script)
-    for part in _parts(args.part):
+    for part in parts:
         answer, secs = runner.solve(module, text, part)
         if answer is None:
             print(f"part{part}: (not implemented)")
@@ -135,13 +213,30 @@ def cmd_test(args: argparse.Namespace) -> None:
 def _check_example(dd: Path, parts: list[int]) -> bool:
     """Run parts on test.txt and compare with expected.txt. True if nothing failed."""
     text = _read_input(dd, "test.txt")
+    expected = runner.read_expected(dd)
+    if _has_glyph(dd, parts):
+        ok = True
+        for part in parts:
+            answer, secs = _solve_glyph(dd, part, "test.txt")
+            want = expected.get(part)
+            timing = f"({runner.format_time(secs)})"
+            if answer is None:
+                print(f"part{part}: (not implemented)")
+            elif want is None:
+                print(f"part{part}: {answer}   {timing}   (no expected answer in expected.txt)")
+            elif str(answer) == want:
+                print(f"part{part}: {answer}   {timing}   PASS")
+            else:
+                print(f"part{part}: {answer}   {timing}   FAIL (expected {want})")
+                ok = False
+        return ok
+
     script = dd / "solution.py"
     if not runner.is_modern(script):
         _run_legacy(dd, parts, "test.txt")
         return True
 
     module = runner.load(script)
-    expected = runner.read_expected(dd)
     ok = True
     for part in parts:
         answer, secs = runner.solve(module, text, part)
@@ -166,8 +261,9 @@ def cmd_submit(args: argparse.Namespace) -> None:
     year, day = args.year, args.day
     dd = day_dir(year, day)
     script = dd / "solution.py"
-    if not runner.is_modern(script):
-        sys.exit(f"submit needs {rel(script)} with parse/part1/part2 functions.")
+    use_glyph = _has_glyph(dd, [1, 2])
+    if not use_glyph and not runner.is_modern(script):
+        sys.exit(f"submit needs {rel(script)} with parse/part1/part2 functions (or part1.glyph/part2.glyph).")
 
     from aocd import submit
     from aocd.models import Puzzle
@@ -182,8 +278,12 @@ def cmd_submit(args: argparse.Namespace) -> None:
         if not _check_example(dd, [part]) and not args.force:
             sys.exit("Example failed; not submitting. Use --force to submit anyway.")
 
-    module = runner.load(script)
-    answer, secs = runner.solve(module, _read_input(dd, "input.txt"), part)
+    if use_glyph:
+        _read_input(dd, "input.txt")
+        answer, secs = _solve_glyph(dd, part, "input.txt")
+    else:
+        module = runner.load(script)
+        answer, secs = runner.solve(module, _read_input(dd, "input.txt"), part)
     if answer is None:
         sys.exit(f"part{part} returned None; nothing to submit.")
     print(f"\nSubmitting part{part}: {answer}   ({runner.format_time(secs)})")
@@ -191,6 +291,24 @@ def cmd_submit(args: argparse.Namespace) -> None:
 
     if part == 1 and Puzzle(year=year, day=day).answered_a:
         print(f"\nPart 2 unlocked. Run `./aoc new {year} {day}` to pull its example answer.")
+
+
+# --------------------------------------------------------------------------- token
+
+
+def cmd_token(args: argparse.Namespace) -> None:
+    """Build (if needed) and run the Glyph aoc-token browser cookie extractor."""
+    tool_dir = get_project_root() / "tools" / "aoc-token"
+    bin_path = tool_dir / "build" / "aoc-token"
+    if not bin_path.exists():
+        r = subprocess.run(["make", "-C", str(tool_dir), "release"])
+        if r.returncode:
+            sys.exit(r.returncode)
+    cmd = [str(bin_path), "--browser", args.browser]
+    if args.check:
+        cmd.append("--check")
+    result = subprocess.run(cmd)
+    sys.exit(result.returncode)
 
 
 # --------------------------------------------------------------------------- download
@@ -296,6 +414,11 @@ def main() -> None:
     p_dl = sub.add_parser("download", help="Bulk-download inputs for a year")
     p_dl.add_argument("year", type=int)
     p_dl.set_defaults(func=cmd_download)
+
+    p_tok = sub.add_parser("token", help="Extract AoC session cookie via Glyph aoc-token")
+    p_tok.add_argument("--browser", choices=["auto", "firefox", "chrome"], default="auto")
+    p_tok.add_argument("--check", action="store_true", help="Verify cookie without writing token file")
+    p_tok.set_defaults(func=cmd_token)
 
     args = parser.parse_args()
     args.func(args)

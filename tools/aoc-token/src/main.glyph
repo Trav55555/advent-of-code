@@ -1,0 +1,327 @@
+// aoc-token: Pure-Glyph Advent of Code session cookie extractor.
+//
+// Reads ONLY the local user's own adventofcode.com "session" cookie from
+// local Firefox or Chromium/Chrome/Brave profiles, decrypts Chromium v10/v11
+// cookies in pure Glyph (PBKDF2-HMAC-SHA1 + AES-128-CBC + SHA-256), and writes
+// the token atomically (mode 0600) to ~/.config/aocd/token without ever printing
+// the secret value to stdout or stderr.
+
+import std.core.{Option}
+import std.env.{Env, getenv}
+import std.io.{write, writeln, write_err, IoError}
+import std.bytes.{contains, next_line, same, starts_with, trim}
+import std.fmt.{decimal}
+import crypto.{pbkdf2_hmac_sha1_16, sha256, aes128_cbc_decrypt_pkcs7, crypto_self_test}
+import c "../c/browser_shim.cimport.gir"
+
+extern fn aoc_find_cookie_dbs(home: View<u8>, browser_kind: i32, out: &Owned<u8>) -> i64 c "aoc_find_cookie_dbs" header "browser_shim.h"
+extern fn aoc_query_firefox_cookie(db_path: View<u8>, out: &Owned<u8>) -> i64 c "aoc_query_firefox_cookie" header "browser_shim.h"
+extern fn aoc_query_chrome_cookie(db_path: View<u8>, out_enc: &Owned<u8>) -> i64 c "aoc_query_chrome_cookie" header "browser_shim.h"
+extern fn aoc_query_chrome_host(db_path: View<u8>, out_host: &Owned<u8>) -> i64 c "aoc_query_chrome_host" header "browser_shim.h"
+extern fn aoc_query_chrome_db_version(db_path: View<u8>) -> i32 c "aoc_query_chrome_db_version" header "browser_shim.h"
+extern fn aoc_get_keyring_secret(app: View<u8>, out: &Owned<u8>) -> i64 c "aoc_get_keyring_secret" header "browser_shim.h"
+extern fn aoc_write_secret_file(path: View<u8>, data: View<u8>) -> i32 c "aoc_write_secret_file" header "browser_shim.h"
+
+fn is_valid_session_token(tok: View<u8>) -> bool {
+    if tok.len < 32 or tok.len > 512 {
+        return false
+    }
+    for i in 0..tok.len {
+        let b = tok[i]
+        if b < 0x21 or b > 0x7e {
+            return false
+        }
+    }
+    return true
+}
+
+fn decrypt_chrome_with_password(
+    ct: View<u8>,
+    password: View<u8>,
+    host_key: View<u8>,
+    db_ver: i32,
+    out: &Owned<u8>
+) -> bool {
+    var key: Owned<u8> = Owned.new()
+    pbkdf2_hmac_sha1_16(password, "saltysalt", 1, &key)
+    var iv: Owned<u8> = Owned.filled(16, 0x20)
+    var plain: Owned<u8> = Owned.new()
+    if not aes128_cbc_decrypt_pkcs7(key.view(), iv.view(), ct, &plain) {
+        return false
+    }
+
+    // Chromium DB version >= 24 prepends SHA-256(host_key) (32 bytes) to plaintext.
+    if db_ver >= 24 and plain.len > 32 {
+        var host_hash: Owned<u8> = Owned.new()
+        sha256(host_key, &host_hash)
+        if same(plain[0..32], host_hash.view()) {
+            let tail = trim(plain[32..plain.len])
+            if is_valid_session_token(tail) {
+                out.truncate(0)
+                out.append(tail)
+                return true
+            }
+        }
+        // Fallback: if host_key had/lacked leading dot, verify tail directly.
+        let tail2 = trim(plain[32..plain.len])
+        if is_valid_session_token(tail2) {
+            out.truncate(0)
+            out.append(tail2)
+            return true
+        }
+    }
+
+    let candidate = trim(plain.view())
+    if is_valid_session_token(candidate) {
+        out.truncate(0)
+        out.append(candidate)
+        return true
+    }
+    return false
+}
+
+fn try_firefox(home: View<u8>, out_tok: &Owned<u8>, out_src: &Owned<u8>) -> bool {
+    var dbs: Owned<u8> = Owned.filled(32768, 0)
+    let n = ccall aoc_find_cookie_dbs(home, 0, &dbs)
+    if n <= 0 {
+        return false
+    }
+    let list_view = dbs[0..(n as u64)]
+    var pos: u64 = 0
+    var buf: Owned<u8> = Owned.filled(1024, 0)
+    loop {
+        let db_path = match next_line(list_view, &pos) {
+            Option.some(v) => trim(v)
+            Option.none => { break }
+        }
+        if db_path.len == 0 {
+            continue
+        }
+        let got = ccall aoc_query_firefox_cookie(db_path, &buf)
+        if got > 0 and (got as u64) <= buf.len {
+            let tok = trim(buf[0..(got as u64)])
+            if is_valid_session_token(tok) {
+                out_tok.truncate(0)
+                out_tok.append(tok)
+                out_src.truncate(0)
+                out_src.append("firefox: ")
+                out_src.append(db_path)
+                return true
+            }
+        }
+    }
+    return false
+}
+
+fn chrome_app_for_path(db_path: View<u8>) -> Static<u8> {
+    if contains(db_path, "BraveSoftware") {
+        return "brave"
+    }
+    if contains(db_path, "/chromium/") {
+        return "chromium"
+    }
+    if contains(db_path, "/vivaldi/") {
+        return "vivaldi"
+    }
+    return "chrome"
+}
+
+fn try_chrome(home: View<u8>, out_tok: &Owned<u8>, out_src: &Owned<u8>) -> bool {
+    var dbs: Owned<u8> = Owned.filled(32768, 0)
+    let n = ccall aoc_find_cookie_dbs(home, 1, &dbs)
+    if n <= 0 {
+        return false
+    }
+    let list_view = dbs[0..(n as u64)]
+    var pos: u64 = 0
+    var enc_buf: Owned<u8> = Owned.filled(2048, 0)
+    var host_buf: Owned<u8> = Owned.filled(256, 0)
+    var secret_buf: Owned<u8> = Owned.filled(512, 0)
+
+    loop {
+        let db_path = match next_line(list_view, &pos) {
+            Option.some(v) => trim(v)
+            Option.none => { break }
+        }
+        if db_path.len == 0 {
+            continue
+        }
+        let enc_n = ccall aoc_query_chrome_cookie(db_path, &enc_buf)
+        if enc_n <= 0 or (enc_n as u64) > enc_buf.len {
+            continue
+        }
+        let enc = enc_buf[0..(enc_n as u64)]
+
+        if starts_with(enc, "raw:") {
+            let raw = trim(enc[4..enc.len])
+            if is_valid_session_token(raw) {
+                out_tok.truncate(0)
+                out_tok.append(raw)
+                out_src.truncate(0)
+                out_src.append("chrome (raw): ")
+                out_src.append(db_path)
+                return true
+            }
+            continue
+        }
+
+        if enc.len <= 3 {
+            continue
+        }
+        let is_v10 = starts_with(enc, "v10")
+        let is_v11 = starts_with(enc, "v11")
+        if not is_v10 and not is_v11 {
+            continue
+        }
+
+        let ct = enc[3..enc.len]
+        let db_ver = ccall aoc_query_chrome_db_version(db_path)
+        let host_n = ccall aoc_query_chrome_host(db_path, &host_buf)
+        var host_len: u64 = 0
+        if host_n > 0 and (host_n as u64) <= host_buf.len {
+            host_len = host_n as u64
+        }
+        let host_view = host_buf[0..host_len]
+
+        if is_v11 {
+            let app = chrome_app_for_path(db_path)
+            let sec_n = ccall aoc_get_keyring_secret(app, &secret_buf)
+            if sec_n > 0 and (sec_n as u64) <= secret_buf.len {
+                let sec = secret_buf[0..(sec_n as u64)]
+                if decrypt_chrome_with_password(ct, sec, host_view, db_ver, &out_tok) {
+                    out_src.truncate(0)
+                    out_src.append("chrome (v11): ")
+                    out_src.append(db_path)
+                    return true
+                }
+            }
+        }
+
+        // v10 (or v11 fallback if basic store): password = "peanuts"
+        if decrypt_chrome_with_password(ct, "peanuts", host_view, db_ver, &out_tok) {
+            out_src.truncate(0)
+            out_src.append("chrome (v10): ")
+            out_src.append(db_path)
+            return true
+        }
+    }
+    return false
+}
+
+fn print_help() -> ! IoError {
+    write("aoc-token - extract your adventofcode.com session cookie (pure Glyph crypto)\n\n")?
+    write("Usage:\n")?
+    write("  aoc-token [--browser auto|firefox|chrome] [--out PATH] [--check] [--self-test]\n\n")?
+    write("Notes:\n")?
+    write("  - Reads only host=adventofcode.com name=session from a private temp copy of the DB.\n")?
+    write("  - Never prints the raw session token to stdout or stderr.\n")?
+    write("  - Writes mode 0600 to ~/.config/aocd/token by default.\n")?
+}
+
+pub fn main(env: &Env) -> i32 ! IoError {
+    var mode_browser: u8 = 0 // 0=auto, 1=firefox, 2=chrome
+    var check_only = false
+    var out_path: Owned<u8> = Owned.new()
+
+    let argc = env.count()
+    var i: u64 = 0
+    while i < argc {
+        var arg: Owned<u8> = Owned.new()
+        _ = env.arg(i, &arg)
+        let av = arg.view()
+        if same(av, "-h") or same(av, "--help") {
+            print_help()?
+            return 0
+        }
+        if same(av, "--self-test") {
+            if crypto_self_test() {
+                writeln("aoc-token: crypto self-test PASS (SHA-1, SHA-256, PBKDF2-HMAC-SHA1, AES-128-CBC+PKCS7)")?
+                return 0
+            }
+            write_err("aoc-token: crypto self-test FAIL\n")?
+            return 1
+        }
+        if same(av, "--check") {
+            check_only = true
+            i = i + 1
+            continue
+        }
+        if same(av, "--browser") and i + 1 < argc {
+            var bv: Owned<u8> = Owned.new()
+            _ = env.arg(i + 1, &bv)
+            if same(bv.view(), "auto") {
+                mode_browser = 0
+            } else if same(bv.view(), "firefox") {
+                mode_browser = 1
+            } else if same(bv.view(), "chrome") {
+                mode_browser = 2
+            } else {
+                write_err("aoc-token: --browser must be auto, firefox, or chrome\n")?
+                return 2
+            }
+            i = i + 2
+            continue
+        }
+        if same(av, "--out") and i + 1 < argc {
+            out_path.truncate(0)
+            _ = env.arg(i + 1, &out_path)
+            i = i + 2
+            continue
+        }
+        write_err("aoc-token: unknown argument (try --help)\n")?
+        return 2
+    }
+
+    var home: Owned<u8> = Owned.new()
+    if not getenv("HOME", &home) or home.len == 0 {
+        write_err("aoc-token: HOME environment variable is not set\n")?
+        return 1
+    }
+
+    if out_path.len == 0 {
+        out_path.append(home.view())
+        out_path.append("/.config/aocd/token")
+    }
+
+    var token: Owned<u8> = Owned.new()
+    var source: Owned<u8> = Owned.new()
+    var found = false
+
+    if mode_browser == 0 or mode_browser == 2 {
+        found = try_chrome(home.view(), &token, &source)
+    }
+    if not found and (mode_browser == 0 or mode_browser == 1) {
+        found = try_firefox(home.view(), &token, &source)
+    }
+
+    if not found {
+        write_err("aoc-token: no adventofcode.com session cookie found in local browser profiles\n")?
+        return 1
+    }
+
+    if not check_only {
+        var payload: Owned<u8> = Owned.new()
+        payload.append(token.view())
+        payload.push('\n')
+        let rc = ccall aoc_write_secret_file(out_path.view(), payload.view())
+        if rc != 0 {
+            write_err("aoc-token: failed to write token file\n")?
+            return 1
+        }
+    }
+
+    var msg: Owned<u8> = Owned.new()
+    msg.append("aoc-token: OK (")
+    msg.append(source.view())
+    msg.append(", len=")
+    decimal(&msg, token.len)
+    if check_only {
+        msg.append(", check-only)")
+    } else {
+        msg.append(", wrote ")
+        msg.append(out_path.view())
+        msg.append(" mode 0600)")
+    }
+    writeln(msg.view())?
+    return 0
+}

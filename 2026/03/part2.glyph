@@ -1,0 +1,95 @@
+import std.core.{Option}
+import std.env.{Env}
+import std.io.{read_file, print_u64, write, IoError}
+import std.bytes.{next_line, trim}
+
+fn read_input(env: &Env, out: &Owned<u8>) -> ! IoError {
+    if env.count() >= 1 {
+        var path: Owned<u8> = Owned.new()
+        _ = env.arg(0, &path)
+        read_file(path.view(), &out)?
+        return
+    }
+    read_file("input.txt", &out)?
+}
+
+fn solve_part2(input: View<u8>) -> u64 {
+    var grid: Owned<u8> = Owned.new()
+    var height: u64 = 0
+    var width: u64 = 0
+    var pos: u64 = 0
+
+    loop {
+        let line = match next_line(input, &pos) {
+            Option.some(v) => trim(v)
+            Option.none => { break }
+        }
+        if line.len == 0 {
+            continue
+        }
+        if width == 0 {
+            width = line.len
+        }
+        if line.len != width {
+            continue
+        }
+        grid.append(line)
+        height = height + 1
+    }
+
+    if height < 2 or width < 2 {
+        return 0
+    }
+
+    var tr: Owned<i64> = Owned.new()
+    var tc: Owned<i64> = Owned.new()
+    for r in 0..height {
+        let base = r * width
+        for c in 0..width {
+            if grid[base + c] == '#' {
+                tr.push(r as i64)
+                tc.push(c as i64)
+            }
+        }
+    }
+
+    let hi = height as i64
+    let wi = width as i64
+    let n = tr.len
+    var total: u64 = 0
+
+    for i in 0..n {
+        let r0 = tr[i]
+        let c0 = tc[i]
+        for j in 0..n {
+            let r1 = tr[j]
+            let c1 = tc[j]
+            let dr = r1 - r0
+            let dc = c1 - c0
+            if dr >= 0 and dc > 0 {
+                let r2 = r1 + dc
+                let c2 = c1 - dr
+                let r3 = r0 + dc
+                let c3 = c0 - dr
+                if r2 >= 0 and r2 < hi and c2 >= 0 and c2 < wi and r3 >= 0 and r3 < hi and c3 >= 0 and c3 < wi {
+                    let idx2 = ((r2 as u64) * width) + (c2 as u64)
+                    let idx3 = ((r3 as u64) * width) + (c3 as u64)
+                    if grid[idx2] == '#' and grid[idx3] == '#' {
+                        total = total + 1
+                    }
+                }
+            }
+        }
+    }
+
+    return total
+}
+
+pub fn main(env: &Env) -> i32 ! IoError {
+    var input: Owned<u8> = Owned.new()
+    read_input(&env, &input)?
+    let ans = solve_part2(input.view())
+    print_u64(ans)?
+    write("\n")?
+    return 0
+}

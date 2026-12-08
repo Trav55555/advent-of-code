@@ -1,0 +1,65 @@
+import std.env.{Env}
+import std.io.{read_file, print_u64, write, IoError}
+
+fn read_input(env: &Env, out: &Owned<u8>) -> ! IoError {
+    if env.count() >= 1 {
+        var path: Owned<u8> = Owned.new()
+        _ = env.arg(0, &path)
+        read_file(path.view(), &out)?
+        return
+    }
+    read_file("input.txt", &out)?
+}
+
+fn solve_part2(input: View<u8>) -> u64 {
+    var s: Owned<u8> = Owned.new()
+    for i in 0..input.len {
+        let b = input[i]
+        if b != '\n' and b != '\r' and b != ' ' and b != '\t' {
+            s.push(b)
+        }
+    }
+    let n = s.len
+    if n == 0 {
+        return 0
+    }
+
+    var seen_ver: Owned<u64> = Owned.filled(n, 0)
+    var seen_ch: Owned<u8> = Owned.filled(n, 0)
+
+    var p: u64 = 1
+    while p < n {
+        var ok = true
+        var r: u64 = 0
+        for i in 0..n {
+            let c = s[i]
+            if c != '?' {
+                if seen_ver[r] != p {
+                    seen_ver[r] = p
+                    seen_ch[r] = c
+                } else if seen_ch[r] != c {
+                    ok = false
+                    break
+                }
+            }
+            r = r + 1
+            if r == p {
+                r = 0
+            }
+        }
+        if ok {
+            return p
+        }
+        p = p + 1
+    }
+    return n
+}
+
+pub fn main(env: &Env) -> i32 ! IoError {
+    var input: Owned<u8> = Owned.new()
+    read_input(&env, &input)?
+    let ans = solve_part2(input.view())
+    print_u64(ans)?
+    write("\n")?
+    return 0
+}

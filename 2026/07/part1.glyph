@@ -1,0 +1,200 @@
+import std.core.{Option}
+import std.env.{Env}
+import std.io.{read_file, writeln, IoError}
+import std.bytes.{next_line, split_once, split_once_bytes, trim}
+import std.fmt.{parse_i64, signed}
+import std.strmap.{StringPool, string_pool}
+
+fn read_input(env: &Env, out: &Owned<u8>) -> ! IoError {
+    if env.count() >= 1 {
+        var path: Owned<u8> = Owned.new()
+        _ = env.arg(0, &path)
+        read_file(path.view(), &out)?
+        return
+    }
+    read_file("input.txt", &out)?
+}
+
+const RULE_NONE: u8 = 0
+const RULE_AT: u8 = 1
+const RULE_FROM: u8 = 2
+const RULE_BETWEEN: u8 = 3
+
+struct Coords {
+    x: i64
+    y: i64
+}
+
+fn ensure_len(
+    target_id: u64,
+    kind: &Owned<u8>,
+    ox: &Owned<i64>,
+    oy: &Owned<i64>,
+    dep_a: &Owned<u64>,
+    dep_b: &Owned<u64>
+) {
+    while kind.len <= target_id {
+        kind.push(RULE_NONE)
+        ox.push(0)
+        oy.push(0)
+        dep_a.push(0)
+        dep_b.push(0)
+    }
+}
+
+fn solve_part1(input: View<u8>) -> Coords {
+    var pool: StringPool = string_pool()
+    var kind: Owned<u8> = Owned.new()
+    var ox: Owned<i64> = Owned.new()
+    var oy: Owned<i64> = Owned.new()
+    var dep_a: Owned<u64> = Owned.new()
+    var dep_b: Owned<u64> = Owned.new()
+
+    var pos: u64 = 0
+    loop {
+        let line = match next_line(input, &pos) {
+            Option.some(v) => trim(v)
+            Option.none => { break }
+        }
+        if line.len == 0 {
+            continue
+        }
+        match split_once_bytes(line, " is at ") {
+            Option.some(sp) => {
+                let xy = match split_once(trim(sp.right), ',') {
+                    Option.some(c) => c
+                    Option.none => { continue }
+                }
+                let x = match parse_i64(trim(xy.left)) {
+                    ok v => v
+                    err _ => { continue }
+                }
+                let y = match parse_i64(trim(xy.right)) {
+                    ok v => v
+                    err _ => { continue }
+                }
+                let id = pool.intern(trim(sp.left))
+                ensure_len(id, &kind, &ox, &oy, &dep_a, &dep_b)
+                kind[id] = RULE_AT
+                ox[id] = x
+                oy[id] = y
+                continue
+            }
+            Option.none => {}
+        }
+        match split_once_bytes(line, " is between ") {
+            Option.some(sp) => {
+                let ab = match split_once_bytes(trim(sp.right), " and ") {
+                    Option.some(c) => c
+                    Option.none => { continue }
+                }
+                let id = pool.intern(trim(sp.left))
+                let a_id = pool.intern(trim(ab.left))
+                let b_id = pool.intern(trim(ab.right))
+                ensure_len(id, &kind, &ox, &oy, &dep_a, &dep_b)
+                ensure_len(a_id, &kind, &ox, &oy, &dep_a, &dep_b)
+                ensure_len(b_id, &kind, &ox, &oy, &dep_a, &dep_b)
+                kind[id] = RULE_BETWEEN
+                dep_a[id] = a_id
+                dep_b[id] = b_id
+                continue
+            }
+            Option.none => {}
+        }
+        match split_once_bytes(line, " is ") {
+            Option.some(sp) => {
+                let fr = match split_once_bytes(trim(sp.right), " from ") {
+                    Option.some(c) => c
+                    Option.none => { continue }
+                }
+                let xy = match split_once(trim(fr.left), ',') {
+                    Option.some(c) => c
+                    Option.none => { continue }
+                }
+                let dx = match parse_i64(trim(xy.left)) {
+                    ok v => v
+                    err _ => { continue }
+                }
+                let dy = match parse_i64(trim(xy.right)) {
+                    ok v => v
+                    err _ => { continue }
+                }
+                let id = pool.intern(trim(sp.left))
+                let src_id = pool.intern(trim(fr.right))
+                ensure_len(id, &kind, &ox, &oy, &dep_a, &dep_b)
+                ensure_len(src_id, &kind, &ox, &oy, &dep_a, &dep_b)
+                kind[id] = RULE_FROM
+                ox[id] = dx
+                oy[id] = dy
+                dep_a[id] = src_id
+                continue
+            }
+            Option.none => {}
+        }
+    }
+
+    let target = pool.intern("SHOVEL")
+    ensure_len(target, &kind, &ox, &oy, &dep_a, &dep_b)
+    let n = kind.len
+
+    var state: Owned<u8> = Owned.filled(n, 0)
+    var rx: Owned<i64> = Owned.filled(n, 0)
+    var ry: Owned<i64> = Owned.filled(n, 0)
+    var stack: Owned<u64> = Owned.new()
+    stack.push(target)
+
+    while stack.len > 0 {
+        let u = stack[stack.len - 1]
+        if state[u] == 2 {
+            stack.truncate(stack.len - 1)
+            continue
+        }
+        let k = kind[u]
+        if k == RULE_AT {
+            rx[u] = ox[u]
+            ry[u] = oy[u]
+            state[u] = 2
+            stack.truncate(stack.len - 1)
+        } else if k == RULE_FROM {
+            let a = dep_a[u]
+            if state[a] != 2 {
+                stack.push(a)
+            } else {
+                rx[u] = rx[a] + ox[u]
+                ry[u] = ry[a] + oy[u]
+                state[u] = 2
+                stack.truncate(stack.len - 1)
+            }
+        } else if k == RULE_BETWEEN {
+            let a = dep_a[u]
+            let b = dep_b[u]
+            if state[a] != 2 {
+                stack.push(a)
+            } else if state[b] != 2 {
+                stack.push(b)
+            } else {
+                rx[u] = rx[a] + (rx[b] - rx[a]) / 2
+                ry[u] = ry[a] + (ry[b] - ry[a]) / 2
+                state[u] = 2
+                stack.truncate(stack.len - 1)
+            }
+        } else {
+            state[u] = 2
+            stack.truncate(stack.len - 1)
+        }
+    }
+
+    return Coords { x: rx[target], y: ry[target] }
+}
+
+pub fn main(env: &Env) -> i32 ! IoError {
+    var input: Owned<u8> = Owned.new()
+    read_input(&env, &input)?
+    let ans = solve_part1(input.view())
+    var out: Owned<u8> = Owned.new()
+    signed(&out, ans.x)
+    out.push(',')
+    signed(&out, ans.y)
+    writeln(out.view())?
+    return 0
+}

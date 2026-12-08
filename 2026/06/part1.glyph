@@ -1,0 +1,167 @@
+import std.core.{Option}
+import std.env.{Env}
+import std.io.{read_file, print_u64, write, IoError}
+import std.bytes.{next_line, next_split, split_once, trim}
+import std.fmt.{parse_u64}
+import std.map.{Map, map}
+import std.sort.{sort_by}
+
+fn read_input(env: &Env, out: &Owned<u8>) -> ! IoError {
+    if env.count() >= 1 {
+        var path: Owned<u8> = Owned.new()
+        _ = env.arg(0, &path)
+        read_file(path.view(), &out)?
+        return
+    }
+    read_file("input.txt", &out)?
+}
+
+struct Edge {
+    u: u64
+    v: u64
+}
+
+fn edge_less(a: Edge, b: Edge) -> bool {
+    if a.u != b.u {
+        return a.u < b.u
+    }
+    return a.v < b.v
+}
+
+fn intern_id(id: u64, id_to_idx: &Map<u64, u64>, idx_to_id: &Owned<u64>) -> u64 {
+    match id_to_idx.get(id) {
+        Option.some(idx) => { return idx }
+        Option.none => {
+            let idx = idx_to_id.len
+            idx_to_id.push(id)
+            id_to_idx.insert(id, idx)
+            return idx
+        }
+    }
+}
+
+fn solve_part1(input: View<u8>) -> u64 {
+    var id_to_idx: Map<u64, u64> = map::<u64, u64>()
+    var idx_to_id: Owned<u64> = Owned.new()
+    var raw_edges: Owned<Edge> = Owned.new()
+
+    var pos: u64 = 0
+    loop {
+        let line = match next_line(input, &pos) {
+            Option.some(v) => trim(v)
+            Option.none => { break }
+        }
+        if line.len == 0 {
+            continue
+        }
+        let sp = match split_once(line, '-') {
+            Option.some(s) => s
+            Option.none => { continue }
+        }
+        let u_id = match parse_u64(trim(sp.left)) {
+            ok v => v
+            err _ => { continue }
+        }
+        let u = intern_id(u_id, &id_to_idx, &idx_to_id)
+        var rpos: u64 = 0
+        loop {
+            let tok = match next_split(sp.right, &rpos, ',') {
+                Option.some(t) => trim(t)
+                Option.none => { break }
+            }
+            if tok.len == 0 {
+                continue
+            }
+            let v_id = match parse_u64(tok) {
+                ok v => v
+                err _ => { continue }
+            }
+            let v = intern_id(v_id, &id_to_idx, &idx_to_id)
+            if u != v {
+                raw_edges.push(Edge { u: u, v: v })
+                raw_edges.push(Edge { u: v, v: u })
+            }
+        }
+    }
+
+    let n = idx_to_id.len
+    if n == 0 {
+        return 0
+    }
+    if n == 1 {
+        return idx_to_id[0]
+    }
+
+    sort_by(&raw_edges, edge_less)
+
+    var deg: Owned<u64> = Owned.filled(n, 0)
+    var adj: Owned<u64> = Owned.new()
+    var start: Owned<u64> = Owned.filled(n + 1, 0)
+
+    var ei: u64 = 0
+    var cur_u: u64 = 0
+    while ei < raw_edges.len {
+        let e = raw_edges[ei]
+        if ei > 0 and raw_edges[ei - 1].u == e.u and raw_edges[ei - 1].v == e.v {
+            ei = ei + 1
+            continue
+        }
+        while cur_u < e.u {
+            cur_u = cur_u + 1
+            start[cur_u] = adj.len
+        }
+        adj.push(e.v)
+        deg[e.u] = deg[e.u] + 1
+        ei = ei + 1
+    }
+    while cur_u < n {
+        cur_u = cur_u + 1
+        start[cur_u] = adj.len
+    }
+
+    let UNVISITED: u64 = 0xffffffffffffffff
+    var dist: Owned<u64> = Owned.filled(n, UNVISITED)
+    var queue: Owned<u64> = Owned.new()
+
+    for v in 0..n {
+        if deg[v] <= 3 {
+            dist[v] = 0
+            queue.push(v)
+        }
+    }
+
+    var qh: u64 = 0
+    while qh < queue.len {
+        let u = queue[qh]
+        qh = qh + 1
+        let d = dist[u]
+        let lo = start[u]
+        let hi = start[u + 1]
+        for k in lo..hi {
+            let nb = adj[k]
+            if dist[nb] == UNVISITED {
+                dist[nb] = d + 1
+                queue.push(nb)
+            }
+        }
+    }
+
+    var best_v: u64 = 0
+    var best_d: u64 = 0
+    for v in 0..n {
+        if dist[v] != UNVISITED and dist[v] > best_d {
+            best_d = dist[v]
+            best_v = v
+        }
+    }
+    return idx_to_id[best_v]
+}
+
+pub fn main(env: &Env) -> i32 ! IoError {
+    var input: Owned<u8> = Owned.new()
+    read_input(&env, &input)?
+    let ans = solve_part1(input.view())
+    print_u64(ans)?
+    write("\n")?
+    return 0
+}

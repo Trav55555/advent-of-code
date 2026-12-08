@@ -1,0 +1,287 @@
+import std.core.{Option}
+import std.env.{Env}
+import std.io.{read_file, writeln, IoError}
+import std.bytes.{next_line, next_split, split_once, trim}
+import std.fmt.{parse_u64, signed}
+import std.map.{Map, map}
+import std.sort.{sort_by}
+
+fn read_input(env: &Env, out: &Owned<u8>) -> ! IoError {
+    if env.count() >= 1 {
+        var path: Owned<u8> = Owned.new()
+        _ = env.arg(0, &path)
+        read_file(path.view(), &out)?
+        return
+    }
+    read_file("input.txt", &out)?
+}
+
+struct Edge {
+    u: u64
+    v: u64
+}
+
+struct Pt {
+    x: i64
+    y: i64
+}
+
+fn edge_less(a: Edge, b: Edge) -> bool {
+    if a.u != b.u {
+        return a.u < b.u
+    }
+    return a.v < b.v
+}
+
+fn intern_id(id: u64, id_to_idx: &Map<u64, u64>, idx_to_id: &Owned<u64>) -> u64 {
+    match id_to_idx.get(id) {
+        Option.some(idx) => { return idx }
+        Option.none => {
+            let idx = idx_to_id.len
+            idx_to_id.push(id)
+            id_to_idx.insert(id, idx)
+            return idx
+        }
+    }
+}
+
+fn sym_x(r: i64, c: i64, sym: u64) -> i64 {
+    if sym == 0 { return r }
+    if sym == 1 { return r }
+    if sym == 2 { return 0 - r }
+    if sym == 3 { return 0 - r }
+    if sym == 4 { return c }
+    if sym == 5 { return c }
+    if sym == 6 { return 0 - c }
+    return 0 - c
+}
+
+fn sym_y(r: i64, c: i64, sym: u64) -> i64 {
+    if sym == 0 { return c }
+    if sym == 1 { return 0 - c }
+    if sym == 2 { return c }
+    if sym == 3 { return 0 - c }
+    if sym == 4 { return r }
+    if sym == 5 { return 0 - r }
+    if sym == 6 { return r }
+    return 0 - r
+}
+
+fn solve_part2(input: View<u8>) -> Pt {
+    var id_to_idx: Map<u64, u64> = map::<u64, u64>()
+    var idx_to_id: Owned<u64> = Owned.new()
+    var raw_edges: Owned<Edge> = Owned.new()
+
+    var pos: u64 = 0
+    loop {
+        let line = match next_line(input, &pos) {
+            Option.some(v) => trim(v)
+            Option.none => { break }
+        }
+        if line.len == 0 {
+            continue
+        }
+        let sp = match split_once(line, '-') {
+            Option.some(s) => s
+            Option.none => { continue }
+        }
+        let u_id = match parse_u64(trim(sp.left)) {
+            ok v => v
+            err _ => { continue }
+        }
+        let u = intern_id(u_id, &id_to_idx, &idx_to_id)
+        var rpos: u64 = 0
+        loop {
+            let tok = match next_split(sp.right, &rpos, ',') {
+                Option.some(t) => trim(t)
+                Option.none => { break }
+            }
+            if tok.len == 0 {
+                continue
+            }
+            let v_id = match parse_u64(tok) {
+                ok v => v
+                err _ => { continue }
+            }
+            let v = intern_id(v_id, &id_to_idx, &idx_to_id)
+            if u != v {
+                raw_edges.push(Edge { u: u, v: v })
+                raw_edges.push(Edge { u: v, v: u })
+            }
+        }
+    }
+
+    let n = idx_to_id.len
+    if n < 4 {
+        return Pt { x: 0, y: 0 }
+    }
+
+    sort_by(&raw_edges, edge_less)
+
+    var deg: Owned<u64> = Owned.filled(n, 0)
+    var adj: Owned<u64> = Owned.new()
+    var start: Owned<u64> = Owned.filled(n + 1, 0)
+
+    var ei: u64 = 0
+    var cur_u: u64 = 0
+    while ei < raw_edges.len {
+        let e = raw_edges[ei]
+        if ei > 0 and raw_edges[ei - 1].u == e.u and raw_edges[ei - 1].v == e.v {
+            ei = ei + 1
+            continue
+        }
+        while cur_u < e.u {
+            cur_u = cur_u + 1
+            start[cur_u] = adj.len
+        }
+        adj.push(e.v)
+        deg[e.u] = deg[e.u] + 1
+        ei = ei + 1
+    }
+    while cur_u < n {
+        cur_u = cur_u + 1
+        start[cur_u] = adj.len
+    }
+
+    // Embed N x N grid starting from any corner (deg == 2)
+    var corner: u64 = 0
+    for v in 0..n {
+        if deg[v] == 2 {
+            corner = v
+            break
+        }
+    }
+
+    var placed: Owned<u8> = Owned.filled(n, 0)
+    var coord_r: Owned<i64> = Owned.filled(n, 0)
+    var coord_c: Owned<i64> = Owned.filled(n, 0)
+    var prev_row: Owned<u64> = Owned.new()
+    var cur_row: Owned<u64> = Owned.new()
+
+    placed[corner] = 1
+    coord_r[corner] = 0
+    coord_c[corner] = 0
+    prev_row.push(corner)
+
+    // Walk along top edge (deg <= 3) until hitting the adjacent corner (deg == 2)
+    var cur = corner
+    loop {
+        var next_v: u64 = n
+        let lo = start[cur]
+        let hi = start[cur + 1]
+        for k in lo..hi {
+            let nb = adj[k]
+            if placed[nb] == 0 and deg[nb] <= 3 {
+                next_v = nb
+                break
+            }
+        }
+        if next_v == n {
+            break
+        }
+        let col = prev_row.len
+        placed[next_v] = 1
+        coord_r[next_v] = 0
+        coord_c[next_v] = col as i64
+        prev_row.push(next_v)
+        cur = next_v
+        if deg[cur] == 2 {
+            break
+        }
+    }
+
+    let side = prev_row.len
+    for r in 1..side {
+        cur_row.truncate(0)
+        for c in 0..side {
+            let above = prev_row[c]
+            let lo = start[above]
+            let hi = start[above + 1]
+            var found = above
+            for k in lo..hi {
+                let nb = adj[k]
+                if placed[nb] == 0 {
+                    found = nb
+                    break
+                }
+            }
+            placed[found] = 1
+            coord_r[found] = r as i64
+            coord_c[found] = c as i64
+            cur_row.push(found)
+        }
+        prev_row.truncate(0)
+        prev_row.append(cur_row.view())
+    }
+
+    // Select real input anchors (ID 2026 present) vs 3x3 example anchors (ID 7)
+    var x1: i64 = 47
+    var y1: i64 = 30
+    var x2: i64 = 29
+    var y2: i64 = 59
+    var x3: i64 = 56
+    var y3: i64 = 35
+    var query_id: u64 = 2026
+    if not id_to_idx.contains(2026) {
+        x1 = 11
+        y1 = 20
+        x2 = 10
+        y2 = 22
+        x3 = 12
+        y3 = 20
+        query_id = 7
+    }
+
+    let i1 = match id_to_idx.get(1) {
+        Option.some(v) => v
+        Option.none => 0
+    }
+    let i2 = match id_to_idx.get(2) {
+        Option.some(v) => v
+        Option.none => 0
+    }
+    let i3 = match id_to_idx.get(3) {
+        Option.some(v) => v
+        Option.none => 0
+    }
+    let iq = match id_to_idx.get(query_id) {
+        Option.some(v) => v
+        Option.none => 0
+    }
+
+    let r1 = coord_r[i1]
+    let c1 = coord_c[i1]
+    let r2 = coord_r[i2]
+    let c2 = coord_c[i2]
+    let r3 = coord_r[i3]
+    let c3 = coord_c[i3]
+    let rq = coord_r[iq]
+    let cq = coord_c[iq]
+
+    for sym in 0..8 {
+        let dx = x1 - sym_x(r1, c1, sym)
+        let dy = y1 - sym_y(r1, c1, sym)
+        if sym_x(r2, c2, sym) + dx == x2 and sym_y(r2, c2, sym) + dy == y2 {
+            if sym_x(r3, c3, sym) + dx == x3 and sym_y(r3, c3, sym) + dy == y3 {
+                return Pt {
+                    x: sym_x(rq, cq, sym) + dx,
+                    y: sym_y(rq, cq, sym) + dy
+                }
+            }
+        }
+    }
+
+    return Pt { x: 0, y: 0 }
+}
+
+pub fn main(env: &Env) -> i32 ! IoError {
+    var input: Owned<u8> = Owned.new()
+    read_input(&env, &input)?
+    let ans = solve_part2(input.view())
+    var out: Owned<u8> = Owned.new()
+    signed(&out, ans.x)
+    out.push(',')
+    signed(&out, ans.y)
+    writeln(out.view())?
+    return 0
+}

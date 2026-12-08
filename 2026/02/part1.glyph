@@ -1,0 +1,50 @@
+import std.env.{Env}
+import std.io.{read_file, print_u64, write, IoError}
+
+fn read_input(env: &Env, out: &Owned<u8>) -> ! IoError {
+    if env.count() >= 1 {
+        var path: Owned<u8> = Owned.new()
+        _ = env.arg(0, &path)
+        read_file(path.view(), &out)?
+        return
+    }
+    read_file("input.txt", &out)?
+}
+
+fn color_index(b: u8) -> u64 {
+    if b == 'r' { return 0 }
+    if b == 'o' { return 1 }
+    if b == 'y' { return 2 }
+    if b == 'g' { return 3 }
+    if b == 'b' { return 4 }
+    if b == 'v' { return 5 }
+    return 6
+}
+
+fn solve_part1(input: View<u8>) -> u64 {
+    var cur: u64 = 0
+    var dist: u64 = 0
+    for i in 0..input.len {
+        let target = color_index(input[i])
+        if target >= 6 {
+            continue
+        }
+        let step = if target > cur {
+            target - cur
+        } else {
+            6 - cur + target
+        }
+        dist = dist + step
+        cur = target
+    }
+    return dist
+}
+
+pub fn main(env: &Env) -> i32 ! IoError {
+    var input: Owned<u8> = Owned.new()
+    read_input(&env, &input)?
+    let ans = solve_part1(input.view())
+    print_u64(ans)?
+    write("\n")?
+    return 0
+}

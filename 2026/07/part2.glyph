@@ -1,0 +1,336 @@
+import std.core.{Option}
+import std.env.{Env}
+import std.io.{read_file, writeln, IoError}
+import std.bytes.{next_line, split_once, split_once_bytes, trim}
+import std.fmt.{parse_i64, signed}
+import std.strmap.{StringPool, string_pool}
+
+fn read_input(env: &Env, out: &Owned<u8>) -> ! IoError {
+    if env.count() >= 1 {
+        var path: Owned<u8> = Owned.new()
+        _ = env.arg(0, &path)
+        read_file(path.view(), &out)?
+        return
+    }
+    read_file("input.txt", &out)?
+}
+
+const MOD: i64 = 1000000007
+const EQ_AT: u8 = 1
+const EQ_FROM: u8 = 2
+const EQ_BETWEEN: u8 = 3
+
+struct Eq {
+    kind: u8
+    lhs: u64
+    a: u64
+    b: u64
+    rx: i64
+    ry: i64
+}
+
+struct Coords {
+    x: i64
+    y: i64
+}
+
+fn mod_norm(v: i64) -> i64 {
+    let r = v % MOD
+    if r < 0 {
+        return r + MOD
+    }
+    return r
+}
+
+fn mod_sub(a: i64, b: i64) -> i64 {
+    var r = a - b
+    if r < 0 {
+        r = r + MOD
+    }
+    return r
+}
+
+fn mod_mul(a: i64, b: i64) -> i64 {
+    return (a * b) % MOD
+}
+
+fn mod_pow(base_in: i64, exp_in: u64) -> i64 {
+    var base = mod_norm(base_in)
+    var exp = exp_in
+    var res: i64 = 1
+    while exp > 0 {
+        if (exp & 1) != 0 {
+            res = mod_mul(res, base)
+        }
+        base = mod_mul(base, base)
+        exp = exp >> 1
+    }
+    return res
+}
+
+fn mod_inv(a: i64) -> i64 {
+    return mod_pow(a, (MOD - 2) as u64)
+}
+
+fn from_mod(v: i64) -> i64 {
+    if v > MOD / 2 {
+        return v - MOD
+    }
+    return v
+}
+
+fn solve_part2(input: View<u8>) -> Coords {
+    var pool: StringPool = string_pool()
+    var eqs: Owned<Eq> = Owned.new()
+
+    var pos: u64 = 0
+    loop {
+        let line = match next_line(input, &pos) {
+            Option.some(v) => trim(v)
+            Option.none => { break }
+        }
+        if line.len == 0 {
+            continue
+        }
+        match split_once_bytes(line, " is at ") {
+            Option.some(sp) => {
+                let xy = match split_once(trim(sp.right), ',') {
+                    Option.some(c) => c
+                    Option.none => { continue }
+                }
+                let x = match parse_i64(trim(xy.left)) {
+                    ok v => v
+                    err _ => { continue }
+                }
+                let y = match parse_i64(trim(xy.right)) {
+                    ok v => v
+                    err _ => { continue }
+                }
+                let id = pool.intern(trim(sp.left))
+                eqs.push(Eq { kind: EQ_AT, lhs: id, a: 0, b: 0, rx: x, ry: y })
+                continue
+            }
+            Option.none => {}
+        }
+        match split_once_bytes(line, " is between ") {
+            Option.some(sp) => {
+                let ab = match split_once_bytes(trim(sp.right), " and ") {
+                    Option.some(c) => c
+                    Option.none => { continue }
+                }
+                let id = pool.intern(trim(sp.left))
+                let a_id = pool.intern(trim(ab.left))
+                let b_id = pool.intern(trim(ab.right))
+                eqs.push(Eq { kind: EQ_BETWEEN, lhs: id, a: a_id, b: b_id, rx: 0, ry: 0 })
+                continue
+            }
+            Option.none => {}
+        }
+        match split_once_bytes(line, " is ") {
+            Option.some(sp) => {
+                let fr = match split_once_bytes(trim(sp.right), " from ") {
+                    Option.some(c) => c
+                    Option.none => { continue }
+                }
+                let xy = match split_once(trim(fr.left), ',') {
+                    Option.some(c) => c
+                    Option.none => { continue }
+                }
+                let dx = match parse_i64(trim(xy.left)) {
+                    ok v => v
+                    err _ => { continue }
+                }
+                let dy = match parse_i64(trim(xy.right)) {
+                    ok v => v
+                    err _ => { continue }
+                }
+                let id = pool.intern(trim(sp.left))
+                let src_id = pool.intern(trim(fr.right))
+                eqs.push(Eq { kind: EQ_FROM, lhs: id, a: src_id, b: 0, rx: dx, ry: dy })
+                continue
+            }
+            Option.none => {}
+        }
+    }
+
+    let target_id = pool.intern("X")
+    let total_vars = pool.len()
+    let total_eqs = eqs.len
+
+    // Extract only the connected component containing "X"
+    var var_in_comp: Owned<u8> = Owned.filled(total_vars, 0)
+    var eq_in_comp: Owned<u8> = Owned.filled(total_eqs, 0)
+    var_in_comp[target_id] = 1
+
+    var changed = true
+    while changed {
+        changed = false
+        for ei in 0..total_eqs {
+            if eq_in_comp[ei] != 0 {
+                continue
+            }
+            let e = eqs[ei]
+            var touches = var_in_comp[e.lhs] != 0
+            if e.kind == EQ_FROM and var_in_comp[e.a] != 0 {
+                touches = true
+            }
+            if e.kind == EQ_BETWEEN and (var_in_comp[e.a] != 0 or var_in_comp[e.b] != 0) {
+                touches = true
+            }
+            if touches {
+                eq_in_comp[ei] = 1
+                if var_in_comp[e.lhs] == 0 {
+                    var_in_comp[e.lhs] = 1
+                    changed = true
+                }
+                if e.kind == EQ_FROM and var_in_comp[e.a] == 0 {
+                    var_in_comp[e.a] = 1
+                    changed = true
+                }
+                if e.kind == EQ_BETWEEN {
+                    if var_in_comp[e.a] == 0 {
+                        var_in_comp[e.a] = 1
+                        changed = true
+                    }
+                    if var_in_comp[e.b] == 0 {
+                        var_in_comp[e.b] = 1
+                        changed = true
+                    }
+                }
+            }
+        }
+    }
+
+    // Map component variables to columns 0..nvars-1, placing "X" at the LAST column (nvars-1)
+    let UNSET: u64 = 0xffffffffffffffff
+    var col_of: Owned<u64> = Owned.filled(total_vars, UNSET)
+    var nvars: u64 = 0
+    for v in 0..total_vars {
+        if var_in_comp[v] != 0 and v != target_id {
+            col_of[v] = nvars
+            nvars = nvars + 1
+        }
+    }
+    let x_col = nvars
+    col_of[target_id] = x_col
+    nvars = nvars + 1
+
+    var nrows: u64 = 0
+    for ei in 0..total_eqs {
+        if eq_in_comp[ei] != 0 {
+            nrows = nrows + 1
+        }
+    }
+    if nrows == 0 {
+        return Coords { x: 0, y: 0 }
+    }
+
+    // Augmented matrix [A | rhs_x | rhs_y] over Z_MOD
+    let stride = nvars + 2
+    var mat: Owned<i64> = Owned.filled(nrows * stride, 0)
+    var r_idx: u64 = 0
+    for ei in 0..total_eqs {
+        if eq_in_comp[ei] == 0 {
+            continue
+        }
+        let e = eqs[ei]
+        let base = r_idx * stride
+        if e.kind == EQ_AT {
+            mat[base + col_of[e.lhs]] = mod_norm(mat[base + col_of[e.lhs]] + 1)
+            mat[base + nvars] = mod_norm(e.rx)
+            mat[base + nvars + 1] = mod_norm(e.ry)
+        } else if e.kind == EQ_FROM {
+            mat[base + col_of[e.lhs]] = mod_norm(mat[base + col_of[e.lhs]] + 1)
+            mat[base + col_of[e.a]] = mod_norm(mat[base + col_of[e.a]] - 1)
+            mat[base + nvars] = mod_norm(e.rx)
+            mat[base + nvars + 1] = mod_norm(e.ry)
+        } else {
+            mat[base + col_of[e.lhs]] = mod_norm(mat[base + col_of[e.lhs]] + 2)
+            mat[base + col_of[e.a]] = mod_norm(mat[base + col_of[e.a]] - 1)
+            mat[base + col_of[e.b]] = mod_norm(mat[base + col_of[e.b]] - 1)
+        }
+        r_idx = r_idx + 1
+    }
+
+    // Gauss-Jordan RREF over Z_MOD (X is at x_col = nvars - 1, pivoted last)
+    var piv_row: u64 = 0
+    var x_row: u64 = nrows
+    for col in 0..nvars {
+        var found = nrows
+        var r = piv_row
+        while r < nrows {
+            if mat[r * stride + col] != 0 {
+                found = r
+                break
+            }
+            r = r + 1
+        }
+        if found == nrows {
+            continue
+        }
+        // Swap rows found and piv_row
+        if found != piv_row {
+            let b1 = piv_row * stride
+            let b2 = found * stride
+            for c in col..stride {
+                let tmp = mat[b1 + c]
+                mat[b1 + c] = mat[b2 + c]
+                mat[b2 + c] = tmp
+            }
+        }
+        let pbase = piv_row * stride
+        let inv = mod_inv(mat[pbase + col])
+        if inv != 1 {
+            for c in col..stride {
+                let val = mat[pbase + c]
+                if val != 0 {
+                    mat[pbase + c] = mod_mul(val, inv)
+                }
+            }
+        }
+        // Eliminate col from all other rows (skip zero entries for speed)
+        for rr in 0..nrows {
+            if rr == piv_row {
+                continue
+            }
+            let rbase = rr * stride
+            let factor = mat[rbase + col]
+            if factor == 0 {
+                continue
+            }
+            mat[rbase + col] = 0
+            for c in (col + 1)..stride {
+                let pv = mat[pbase + c]
+                if pv != 0 {
+                    mat[rbase + c] = mod_sub(mat[rbase + c], mod_mul(factor, pv))
+                }
+            }
+        }
+        if col == x_col {
+            x_row = piv_row
+        }
+        piv_row = piv_row + 1
+        if piv_row == nrows {
+            break
+        }
+    }
+
+    if x_row == nrows {
+        return Coords { x: 0, y: 0 }
+    }
+    let ans_x = from_mod(mat[x_row * stride + nvars])
+    let ans_y = from_mod(mat[x_row * stride + nvars + 1])
+    return Coords { x: ans_x, y: ans_y }
+}
+
+pub fn main(env: &Env) -> i32 ! IoError {
+    var input: Owned<u8> = Owned.new()
+    read_input(&env, &input)?
+    let ans = solve_part2(input.view())
+    var out: Owned<u8> = Owned.new()
+    signed(&out, ans.x)
+    out.push(',')
+    signed(&out, ans.y)
+    writeln(out.view())?
+    return 0
+}

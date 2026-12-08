@@ -1,4 +1,7 @@
 .venv/
+.build/
+tools/aoc-token/build/
+.ruff_cache/
 __pycache__/
 
 # AoC asks that puzzle inputs not be redistributed

@@ -1,0 +1,112 @@
+import std.core.{Option}
+import std.env.{Env}
+import std.io.{read_file, writeln, IoError}
+import std.bytes.{next_line, strip_prefix, trim}
+import std.fmt.{parse_u64}
+
+fn read_input(env: &Env, out: &Owned<u8>) -> ! IoError {
+    if env.count() >= 1 {
+        var path: Owned<u8> = Owned.new()
+        _ = env.arg(0, &path)
+        read_file(path.view(), &out)?
+        return
+    }
+    read_file("input.txt", &out)?
+}
+
+const PART2_OFFSET: u64 = 100000000000000
+
+fn tri(n: u64) -> u64 {
+    if n % 2 == 0 {
+        return (n / 2) * (n + 1)
+    }
+    return n * ((n + 1) / 2)
+}
+
+fn find_step(target: u64) -> u64 {
+    var lo: u64 = 1
+    var hi: u64 = 4294967295
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if tri(mid) >= target {
+            hi = mid
+        } else {
+            lo = mid + 1
+        }
+    }
+    return lo
+}
+
+fn char_at(seed: View<u8>, pos_in: u64) -> u8 {
+    var pos = pos_in
+    while pos > seed.len {
+        let target = pos - seed.len
+        let n = find_step(target)
+        let prev_tri = tri(n - 1)
+        let offset = target - prev_tri
+        pos = 2 * n - offset
+    }
+    return seed[pos - 1]
+}
+
+fn solve_part2(input: View<u8>, out: &Owned<u8>) {
+    var seed: Owned<u8> = Owned.new()
+    var pw_start: u64 = 1
+    var pw_len: u64 = 0
+
+    var pos: u64 = 0
+    loop {
+        let line = match next_line(input, &pos) {
+            Option.some(v) => trim(v)
+            Option.none => { break }
+        }
+        if line.len == 0 {
+            continue
+        }
+        match strip_prefix(line, "Seed:") {
+            Option.some(rest) => {
+                seed.truncate(0)
+                seed.append(trim(rest))
+                continue
+            }
+            Option.none => {}
+        }
+        match strip_prefix(line, "Password start:") {
+            Option.some(rest) => {
+                match parse_u64(trim(rest)) {
+                    ok v => { pw_start = v }
+                    err _ => {}
+                }
+                continue
+            }
+            Option.none => {}
+        }
+        match strip_prefix(line, "Password length:") {
+            Option.some(rest) => {
+                match parse_u64(trim(rest)) {
+                    ok v => { pw_len = v }
+                    err _ => {}
+                }
+                continue
+            }
+            Option.none => {}
+        }
+    }
+
+    if seed.len == 0 {
+        return
+    }
+    let start2 = pw_start + PART2_OFFSET
+    for i in 0..pw_len {
+        out.push(char_at(seed.view(), start2 + i))
+    }
+}
+
+pub fn main(env: &Env) -> i32 ! IoError {
+    var input: Owned<u8> = Owned.new()
+    read_input(&env, &input)?
+    var out: Owned<u8> = Owned.new()
+    solve_part2(input.view(), &out)
+    writeln(out.view())?
+    return 0
+}
