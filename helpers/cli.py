@@ -12,6 +12,7 @@ Commands:
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -114,20 +115,20 @@ def _has_glyph(dd: Path, parts: list[int]) -> bool:
 
 
 def _build_glyph(script: Path) -> Path:
-    """Compile a Glyph 0 solution with mtime caching, linking libglyph_rt.a when available."""
-    glyph_dir = Path(os.environ.get("GLYPH_DIR", "/home/travers/projects/glyph"))
-    glyphc = glyph_dir / "compiler" / "build" / "glyphc"
-    std_dir = glyph_dir / "compiler" / "std"
-    rt_dir = glyph_dir / "compiler" / "runtime"
-    rt_lib = glyph_dir / "compiler" / "build" / "libglyph_rt.a"
+    """Compile a Glyph 0 solution with mtime caching via `glyphc --bin`."""
+    found = shutil.which("glyphc")
+    if found:
+        glyphc = Path(found)
+    else:
+        glyph_dir = Path(os.environ.get("GLYPH_DIR", "/home/travers/projects/glyph"))
+        glyphc = glyph_dir / "compiler" / "build" / "glyphc"
 
     if not glyphc.exists():
-        sys.exit(f"glyphc not found at {glyphc} (set GLYPH_DIR to your glyph repo)")
+        sys.exit(f"glyphc not found on PATH or at {glyphc} (install glyphc or set GLYPH_DIR)")
 
     build_dir = get_project_root() / ".build"
     build_dir.mkdir(exist_ok=True)
     rel_key = "_".join(script.relative_to(get_project_root()).with_suffix("").parts)
-    c_path = build_dir / f"{rel_key}.c"
     bin_path = build_dir / rel_key
 
     need_build = (
@@ -137,18 +138,7 @@ def _build_glyph(script: Path) -> Path:
     )
     if need_build:
         r = subprocess.run(
-            [str(glyphc), "--main", "main", "--std", str(std_dir), "-o", str(c_path), str(script)],
-            cwd=script.parent,
-        )
-        if r.returncode:
-            sys.exit(r.returncode)
-        rt_in = str(rt_lib) if rt_lib.exists() else str(rt_dir / "glyph_rt.c")
-        r = subprocess.run(
-            [
-                "gcc", "-std=c99", "-O2", "-ffp-contract=off",
-                f"-I{rt_dir}", str(c_path), rt_in,
-                "-o", str(bin_path),
-            ],
+            [str(glyphc), "--bin", "-o", str(bin_path), str(script)],
             cwd=script.parent,
         )
         if r.returncode:
