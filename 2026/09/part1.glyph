@@ -1,0 +1,215 @@
+import std.core.{Option}
+import std.env.{Env}
+import std.io.{read_file, print_u64, write, IoError}
+import std.bytes.{next_line, trim}
+
+fn read_input(env: &Env, out: &Owned<u8>) -> ! IoError {
+    if env.count() >= 1 {
+        var path: Owned<u8> = Owned.new()
+        _ = env.arg(0, &path)
+        read_file(path.view(), &out)?
+        return
+    }
+    read_file("input.txt", &out)?
+}
+
+fn char_to_mask(ch: u8) -> u8 {
+    if ch == '|' { return 5 }   // N(1) | S(4)
+    if ch == '-' { return 10 }  // E(2) | W(8)
+    if ch == 'F' { return 6 }   // E(2) | S(4)
+    if ch == '7' { return 12 }  // S(4) | W(8)
+    if ch == 'L' { return 3 }   // N(1) | E(2)
+    if ch == 'J' { return 9 }   // N(1) | W(8)
+    if ch == '#' { return 255 } // obstruction
+    return 0                    // unknown '.'
+}
+
+fn popcount4(m: u8) -> u8 {
+    return (m & 1) + ((m >> 1) & 1) + ((m >> 2) & 1) + ((m >> 3) & 1)
+}
+
+fn mask_cost(m: u8) -> u64 {
+    if m == 5 { return 2 }   // |
+    if m == 10 { return 3 }  // -
+    if m == 6 { return 5 }   // F
+    if m == 12 { return 7 }  // 7
+    if m == 3 { return 11 }  // L
+    if m == 9 { return 13 }  // J
+    return 0
+}
+
+fn apply_edge(
+    nb: u64,
+    bit: u8,
+    connect: bool,
+    mask: &Owned<u8>,
+    must: &Owned<u8>,
+    forb: &Owned<u8>,
+    queue: &Owned<u64>
+) {
+    if mask[nb] != 0 {
+        return
+    }
+    if connect {
+        must[nb] = must[nb] | bit
+        if popcount4(must[nb]) == 2 {
+            mask[nb] = must[nb]
+            queue.push(nb)
+        }
+    } else {
+        forb[nb] = forb[nb] | bit
+        if popcount4(forb[nb]) == 2 {
+            mask[nb] = 15 ^ forb[nb]
+            queue.push(nb)
+        }
+    }
+}
+
+fn solve_part1(input: View<u8>) -> u64 {
+    var mask: Owned<u8> = Owned.new()
+    var rows: u64 = 0
+    var cols: u64 = 0
+
+    var pos: u64 = 0
+    loop {
+        let line = match next_line(input, &pos) {
+            Option.some(v) => trim(v)
+            Option.none => { break }
+        }
+        if line.len == 0 {
+            continue
+        }
+        if rows == 0 {
+            cols = line.len
+        }
+        for c in 0..line.len {
+            mask.push(char_to_mask(line[c]))
+        }
+        rows = rows + 1
+    }
+
+    if rows == 0 or cols == 0 {
+        return 0
+    }
+
+    let n = rows * cols
+    var must: Owned<u8> = Owned.filled(n, 0)
+    var forb: Owned<u8> = Owned.filled(n, 0)
+    var queue: Owned<u64> = Owned.new()
+
+    // Seed constraints from borders, obstructions, and initially known tiles.
+    for r in 0..rows {
+        let row_off = r * cols
+        for c in 0..cols {
+            let idx = row_off + c
+            if mask[idx] != 0 {
+                continue
+            }
+            var m: u8 = 0
+            var f: u8 = 0
+
+            // North (bit 1, neighbor's South = bit 4)
+            if r == 0 {
+                f = f | 1
+            } else {
+                let nm = mask[idx - cols]
+                if nm == 255 {
+                    f = f | 1
+                } else if nm != 0 {
+                    if (nm & 4) != 0 { m = m | 1 } else { f = f | 1 }
+                }
+            }
+
+            // East (bit 2, neighbor's West = bit 8)
+            if c + 1 == cols {
+                f = f | 2
+            } else {
+                let nm = mask[idx + 1]
+                if nm == 255 {
+                    f = f | 2
+                } else if nm != 0 {
+                    if (nm & 8) != 0 { m = m | 2 } else { f = f | 2 }
+                }
+            }
+
+            // South (bit 4, neighbor's North = bit 1)
+            if r + 1 == rows {
+                f = f | 4
+            } else {
+                let nm = mask[idx + cols]
+                if nm == 255 {
+                    f = f | 4
+                } else if nm != 0 {
+                    if (nm & 1) != 0 { m = m | 4 } else { f = f | 4 }
+                }
+            }
+
+            // West (bit 8, neighbor's East = bit 2)
+            if c == 0 {
+                f = f | 8
+            } else {
+                let nm = mask[idx - 1]
+                if nm == 255 {
+                    f = f | 8
+                } else if nm != 0 {
+                    if (nm & 2) != 0 { m = m | 8 } else { f = f | 8 }
+                }
+            }
+
+            must[idx] = m
+            forb[idx] = f
+            if popcount4(m) == 2 {
+                mask[idx] = m
+                queue.push(idx)
+            } else if popcount4(f) == 2 {
+                mask[idx] = 15 ^ f
+                queue.push(idx)
+            }
+        }
+    }
+
+    // Linear-time worklist propagation
+    var head: u64 = 0
+    while head < queue.len {
+        let idx = queue[head]
+        head = head + 1
+        let m = mask[idx]
+        let r = idx / cols
+        let c = idx % cols
+
+        if r > 0 {
+            apply_edge(idx - cols, 4, (m & 1) != 0, &mask, &must, &forb, &queue)
+        }
+        if c + 1 < cols {
+            apply_edge(idx + 1, 8, (m & 2) != 0, &mask, &must, &forb, &queue)
+        }
+        if r + 1 < rows {
+            apply_edge(idx + cols, 1, (m & 4) != 0, &mask, &must, &forb, &queue)
+        }
+        if c > 0 {
+            apply_edge(idx - 1, 2, (m & 8) != 0, &mask, &must, &forb, &queue)
+        }
+    }
+
+    var total: u64 = 0
+    for r in 0..rows {
+        let row_off = r * cols
+        let base_r = 1 + r
+        for c in 0..cols {
+            let cost = mask_cost(mask[row_off + c])
+            if cost != 0 {
+                total = total + cost * (base_r + 1000 * c)
+            }
+        }
+    }
+    return total
+}
+
+pub fn main(env: &Env) -> i32 ! IoError {
+    var input: Owned<u8> = Owned.new()
+    read_input(&env, &input)?
+    let ans = solve_part1(input.view())
+    print_u64(ans)?
+    write("\n")?
+    return 0
+}

@@ -1,0 +1,318 @@
+import std.core.{Option}
+import std.env.{Env}
+import std.io.{read_file, print_u64, write, IoError}
+import std.bytes.{next_line, trim}
+
+fn read_input(env: &Env, out: &Owned<u8>) -> ! IoError {
+    if env.count() >= 1 {
+        var path: Owned<u8> = Owned.new()
+        _ = env.arg(0, &path)
+        read_file(path.view(), &out)?
+        return
+    }
+    read_file("input.txt", &out)?
+}
+
+fn char_to_mask(ch: u8) -> u8 {
+    if ch == '|' { return 5 }   // N(1) | S(4)
+    if ch == '-' { return 10 }  // E(2) | W(8)
+    if ch == 'F' { return 6 }   // E(2) | S(4)
+    if ch == '7' { return 12 }  // S(4) | W(8)
+    if ch == 'L' { return 3 }   // N(1) | E(2)
+    if ch == 'J' { return 9 }   // N(1) | W(8)
+    if ch == '#' { return 255 } // obstruction
+    return 0                    // unknown '.'
+}
+
+fn mask_cost(m: u8) -> u64 {
+    if m == 5 { return 2 }   // |
+    if m == 10 { return 3 }  // -
+    if m == 6 { return 5 }   // F
+    if m == 12 { return 7 }  // 7
+    if m == 3 { return 11 }  // L
+    if m == 9 { return 13 }  // J
+    return 0
+}
+
+struct QEdge {
+    u: u32
+    w: u32
+    val: u8
+}
+
+fn push_h(
+    h_idx: u64,
+    u: u32,
+    w: u32,
+    val: u8,
+    h: &Owned<u8>,
+    queue: &Owned<QEdge>
+) {
+    if h[h_idx] == 0 {
+        h[h_idx] = val
+        queue.push(QEdge { u: u, w: w, val: val })
+    }
+}
+
+fn push_v(
+    v_idx: u64,
+    u: u32,
+    w: u32,
+    val: u8,
+    v: &Owned<u8>,
+    queue: &Owned<QEdge>
+) {
+    if v[v_idx] == 0 {
+        v[v_idx] = val
+        queue.push(QEdge { u: u, w: w, val: val })
+    }
+}
+
+fn check_cell(
+    u: u64,
+    rows: u64,
+    cols: u64,
+    is_obs: View<u8>,
+    ones: View<u8>,
+    zeros: View<u8>,
+    h: &Owned<u8>,
+    v: &Owned<u8>,
+    queue: &Owned<QEdge>
+) {
+    if is_obs[u] != 0 {
+        return
+    }
+    var fill_val: u8 = 0
+    if ones[u] == 2 and zeros[u] < 2 {
+        fill_val = 1
+    } else if zeros[u] == 2 and ones[u] < 2 {
+        fill_val = 2
+    } else {
+        return
+    }
+
+    let no_cell: u32 = 4294967295
+    let r = u / cols
+    let c = u - r * cols
+    let u32_id = u as u32
+
+    // North: v[u] connects (r-1, c) and (r, c)
+    if v[u] == 0 {
+        let up: u32 = if r > 0 { (u - cols) as u32 } else { no_cell }
+        push_v(u, up, u32_id, fill_val, &v, &queue)
+    }
+    // East: h[u + r + 1] connects (r, c) and (r, c+1)
+    let h_east = u + r + 1
+    if h[h_east] == 0 {
+        let rt: u32 = if c + 1 < cols { (u + 1) as u32 } else { no_cell }
+        push_h(h_east, u32_id, rt, fill_val, &h, &queue)
+    }
+    // South: v[u + cols] connects (r, c) and (r+1, c)
+    let v_south = u + cols
+    if v[v_south] == 0 {
+        let dn: u32 = if r + 1 < rows { (u + cols) as u32 } else { no_cell }
+        push_v(v_south, u32_id, dn, fill_val, &v, &queue)
+    }
+    // West: h[u + r] connects (r, c-1) and (r, c)
+    let h_west = u + r
+    if h[h_west] == 0 {
+        let lt: u32 = if c > 0 { (u - 1) as u32 } else { no_cell }
+        push_h(h_west, lt, u32_id, fill_val, &h, &queue)
+    }
+}
+
+fn solve_part2(input: View<u8>) -> u64 {
+    var init_mask: Owned<u8> = Owned.new()
+    var rows: u64 = 0
+    var cols: u64 = 0
+
+    var pos: u64 = 0
+    loop {
+        let line = match next_line(input, &pos) {
+            Option.some(v) => trim(v)
+            Option.none => { break }
+        }
+        if line.len == 0 {
+            continue
+        }
+        if rows == 0 {
+            cols = line.len
+        }
+        for c in 0..line.len {
+            init_mask.push(char_to_mask(line[c]))
+        }
+        rows = rows + 1
+    }
+
+    if rows == 0 or cols == 0 {
+        return 0
+    }
+
+    let n = rows * cols
+    let no_cell: u32 = 4294967295
+    var is_obs: Owned<u8> = Owned.filled(n, 0)
+    var total_traces: u32 = 0
+    for i in 0..n {
+        if init_mask[i] == 255 {
+            is_obs[i] = 1
+        } else {
+            total_traces = total_traces + 1
+        }
+    }
+
+    // Edge states: 0 = unknown, 1 = forbidden (no), 2 = connected (yes)
+    var h: Owned<u8> = Owned.filled(rows * (cols + 1), 0)
+    var v: Owned<u8> = Owned.filled((rows + 1) * cols, 0)
+    var ones: Owned<u8> = Owned.filled(n, 0)
+    var zeros: Owned<u8> = Owned.filled(n, 0)
+
+    // Path-endpoint tracking for O(1) premature-loop detection
+    var other_end: Owned<u32> = Owned.filled(n, 0)
+    var comp_len: Owned<u32> = Owned.filled(n, 1)
+    for i in 0..n {
+        other_end[i] = i as u32
+    }
+
+    var queue: Owned<QEdge> = Owned.new()
+
+    // Border edges are forbidden (1)
+    for r in 0..rows {
+        let row_h = r * (cols + 1)
+        let row_u = r * cols
+        push_h(row_h, no_cell, row_u as u32, 1, &h, &queue)
+        push_h(row_h + cols, (row_u + cols - 1) as u32, no_cell, 1, &h, &queue)
+    }
+    for c in 0..cols {
+        push_v(c, no_cell, c as u32, 1, &v, &queue)
+        push_v(rows * cols + c, ((rows - 1) * cols + c) as u32, no_cell, 1, &v, &queue)
+    }
+
+    // Seed obstructions and initially known tiles
+    for r in 0..rows {
+        let row_u = r * cols
+        for c in 0..cols {
+            let u = row_u + c
+            let m = init_mask[u]
+            if m == 0 {
+                continue
+            }
+            let u32_id = u as u32
+            let up: u32 = if r > 0 { (u - cols) as u32 } else { no_cell }
+            let rt: u32 = if c + 1 < cols { (u + 1) as u32 } else { no_cell }
+            let dn: u32 = if r + 1 < rows { (u + cols) as u32 } else { no_cell }
+            let lt: u32 = if c > 0 { (u - 1) as u32 } else { no_cell }
+            if m == 255 {
+                push_v(u, up, u32_id, 1, &v, &queue)
+                push_h(u + r + 1, u32_id, rt, 1, &h, &queue)
+                push_v(u + cols, u32_id, dn, 1, &v, &queue)
+                push_h(u + r, lt, u32_id, 1, &h, &queue)
+            } else {
+                let vn: u8 = if (m & 1) != 0 { 2 } else { 1 }
+                let he: u8 = if (m & 2) != 0 { 2 } else { 1 }
+                let vs: u8 = if (m & 4) != 0 { 2 } else { 1 }
+                let hw: u8 = if (m & 8) != 0 { 2 } else { 1 }
+                push_v(u, up, u32_id, vn, &v, &queue)
+                push_h(u + r + 1, u32_id, rt, he, &h, &queue)
+                push_v(u + cols, u32_id, dn, vs, &v, &queue)
+                push_h(u + r, lt, u32_id, hw, &h, &queue)
+            }
+        }
+    }
+
+    // Linear-time propagation with O(1) no-premature-loop rule
+    var head: u64 = 0
+    while head < queue.len {
+        let item = queue[head]
+        head = head + 1
+        let u32_a = item.u
+        let u32_b = item.w
+        let val = item.val
+
+        if u32_a != no_cell {
+            let ua = u32_a as u64
+            if is_obs[ua] == 0 {
+                if val == 2 {
+                    ones[ua] = ones[ua] + 1
+                } else {
+                    zeros[ua] = zeros[ua] + 1
+                }
+                check_cell(ua, rows, cols, is_obs.view(), ones.view(), zeros.view(), &h, &v, &queue)
+            }
+        }
+        if u32_b != no_cell {
+            let ub = u32_b as u64
+            if is_obs[ub] == 0 {
+                if val == 2 {
+                    ones[ub] = ones[ub] + 1
+                } else {
+                    zeros[ub] = zeros[ub] + 1
+                }
+                check_cell(ub, rows, cols, is_obs.view(), ones.view(), zeros.view(), &h, &v, &queue)
+            }
+        }
+
+        if val == 2 and u32_a != no_cell and u32_b != no_cell {
+            let ua = u32_a as u64
+            let ub = u32_b as u64
+            if other_end[ua] != u32_b {
+                let end_a = other_end[ua] as u64
+                let end_b = other_end[ub] as u64
+                let nlen = comp_len[ua] + comp_len[ub]
+                other_end[end_a] = end_b as u32
+                other_end[end_b] = end_a as u32
+                comp_len[end_a] = nlen
+                comp_len[end_b] = nlen
+
+                if nlen < total_traces {
+                    let lo = if end_a < end_b { end_a } else { end_b }
+                    let hi = if end_a < end_b { end_b } else { end_a }
+                    let diff = hi - lo
+                    if diff == cols {
+                        if v[hi] == 0 {
+                            push_v(hi, lo as u32, hi as u32, 1, &v, &queue)
+                        }
+                    } else if diff == 1 {
+                        let r_hi = hi / cols
+                        if hi - r_hi * cols != 0 {
+                            let h_idx = hi + r_hi
+                            if h[h_idx] == 0 {
+                                push_h(h_idx, lo as u32, hi as u32, 1, &h, &queue)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    var total: u64 = 0
+    for r in 0..rows {
+        let row_u = r * cols
+        let base_r = 1 + r
+        for c in 0..cols {
+            let u = row_u + c
+            if is_obs[u] != 0 {
+                continue
+            }
+            var m: u8 = 0
+            if v[u] == 2 { m = m | 1 }
+            if h[u + r + 1] == 2 { m = m | 2 }
+            if v[u + cols] == 2 { m = m | 4 }
+            if h[u + r] == 2 { m = m | 8 }
+            let cost = mask_cost(m)
+            if cost != 0 {
+                total = total + cost * (base_r + 1000 * c)
+            }
+        }
+    }
+    return total
+}
+
+pub fn main(env: &Env) -> i32 ! IoError {
+    var input: Owned<u8> = Owned.new()
+    read_input(&env, &input)?
+    let ans = solve_part2(input.view())
+    print_u64(ans)?
+    write("\n")?
+    return 0
+}
