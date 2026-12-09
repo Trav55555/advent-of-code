@@ -11,7 +11,8 @@ import std.env.{Env, getenv}
 import std.io.{write, writeln, write_err, IoError}
 import std.bytes.{contains, next_line, same, starts_with, trim}
 import std.fmt.{decimal}
-import crypto.{pbkdf2_hmac_sha1_16, sha256, aes128_cbc_decrypt_pkcs7, crypto_self_test}
+import std.crypto.{sha256}
+import crypto.{pbkdf2_hmac_sha1_16, aes128_cbc_decrypt_pkcs7, crypto_self_test}
 import c "../c/browser_shim.cimport.gir"
 
 extern fn aoc_find_cookie_dbs(home: View<u8>, browser_kind: i32, out: &Owned<u8>) -> i64 c "aoc_find_cookie_dbs" header "browser_shim.h"
