@@ -45,7 +45,7 @@ fn apply_edge(
     mask: &Owned<u8>,
     must: &Owned<u8>,
     forb: &Owned<u8>,
-    queue: &Owned<u64>
+    queue: &Owned<u64>,
 ) {
     if mask[nb] != 0 {
         return
@@ -66,7 +66,7 @@ fn apply_edge(
 }
 
 fn solve_part1(input: View<u8>) -> u64 {
-    var mask: Owned<u8> = Owned.new()
+    var mask: Owned<u8> = Owned.with_capacity(input.len)
     var rows: u64 = 0
     var cols: u64 = 0
 
@@ -95,7 +95,7 @@ fn solve_part1(input: View<u8>) -> u64 {
     let n = rows * cols
     var must: Owned<u8> = Owned.filled(n, 0)
     var forb: Owned<u8> = Owned.filled(n, 0)
-    var queue: Owned<u64> = Owned.new()
+    var queue: Owned<u64> = Owned.with_capacity(n)
 
     // Seed constraints from borders, obstructions, and initially known tiles.
     for r in 0..rows {
